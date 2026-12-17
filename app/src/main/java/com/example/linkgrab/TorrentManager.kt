@@ -66,7 +66,7 @@ object TorrentManager {
 
     private fun applyPriorities(handle: TorrentHandle, count: Int, hex: String) {
         val set = wanted[hex].orEmpty()
-        handle.prioritizeFiles(Array(count) { if (it in set) Priority.FOUR else Priority.IGNORE })
+        handle.prioritizeFiles(Array(count) { if (it in set) Priority.values().last() else Priority.IGNORE })
     }
 
     /**
@@ -108,9 +108,13 @@ object TorrentManager {
             var best = 0L
             while (true) {
                 currentCoroutineContext().ensureActive()
-                val done = h.fileProgress(TorrentHandle.FILE_PROGRESS_PIECE)[fileIndex]
+                val done = h.fileProgress(org.libtorrent4j.swig.file_progress_flags_t())[fileIndex]
                 onProgress(done, size)
-                if (done >= size) break
+                if (done >= size) {
+                    // Give the last piece a moment to be checked, then make sure it still counts as complete.
+                    delay(2000)
+                    if (h.fileProgress(org.libtorrent4j.swig.file_progress_flags_t())[fileIndex] >= size) break
+                }
                 if (done > best) {
                     best = done
                     lastGain = System.currentTimeMillis()
