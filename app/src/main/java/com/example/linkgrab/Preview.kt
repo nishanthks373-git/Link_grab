@@ -100,7 +100,9 @@ object PreviewRepository {
     /** Starts fetching info for new links. Returns how many were new. */
     fun load(urls: List<String>): Int {
         val existing = _items.value.map { it.url }.toSet()
-        val fresh = urls.distinct().filter { it !in existing }
+        val fresh = urls.distinct().filter { u ->
+            u !in existing && !(LinkParser.isMagnet(u) && existing.any { it.startsWith("$u#file=") })
+        }
         if (fresh.isEmpty()) return 0
         val newItems = fresh.map { PreviewItem(id = nextId.getAndIncrement(), url = it) }
         _items.update { it + newItems }
@@ -220,6 +222,10 @@ object PreviewRepository {
             val url = _items.value.firstOrNull { it.id == id }?.url ?: return@launch
             try {
                 gate.withPermit {
+                    if (LinkParser.isMagnet(url)) {
+                        expandMagnet(id, url)
+                        return@withPermit
+                    }
                     val info = if (isDirectFile(url)) fetchDirect(url) else fetchWithYtDlp(id, url)
                     patch(id) {
                         it.copy(
@@ -241,6 +247,29 @@ object PreviewRepository {
                 patch(id) {
                     it.copy(state = PreviewState.ERROR, error = msg ?: "Couldn't read this link")
                 }
+            }
+        }
+    }
+
+    /** Replaces a magnet link with one entry per file inside it. */
+    private fun expandMagnet(id: Long, url: String) {
+        val meta = TorrentManager.meta(url)
+        val files = meta.files.filter { it.size > 0 && !java.io.File(it.path).name.startsWith("_____padding_file") }
+        if (files.isEmpty()) error("This magnet link has no files")
+        _items.update { list ->
+            val at = list.indexOfFirst { it.id == id }
+            if (at < 0) list
+            else {
+                val fresh = files.map { f ->
+                    PreviewItem(
+                        id = nextId.getAndIncrement(),
+                        url = "$url#file=${f.index}",
+                        state = PreviewState.READY,
+                        title = java.io.File(f.path).name,
+                        options = listOf(QualityOption("Original file", null, false, f.size)),
+                    )
+                }
+                list.take(at) + fresh + list.drop(at + 1)
             }
         }
     }

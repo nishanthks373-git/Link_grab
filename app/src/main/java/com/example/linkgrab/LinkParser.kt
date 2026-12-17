@@ -3,7 +3,7 @@ package com.example.linkgrab
 import android.net.Uri
 
 object LinkParser {
-    private val urlRegex = Regex("""(?i)\b(?:https?://|www\.)[^\s<>"'“”]+""")
+    private val urlRegex = Regex("""(?i)(?:\bmagnet:\?|\b(?:https?://|www\.))[^\s<>"'“”]+""")
 
     private val videoExt = setOf("mp4", "mkv", "webm", "mov", "avi", "flv", "m4v", "3gp", "ts")
     private val audioExt = setOf("mp3", "m4a", "aac", "wav", "flac", "ogg", "opus", "wma")
@@ -17,9 +17,15 @@ object LinkParser {
             .map { it.value.trimEnd('.', ',', ';', ')', ']', '}', '!', '?') }
             .map { if (it.startsWith("www.", ignoreCase = true)) "https://$it" else it }
             .map { tidy(it) }
-            .filter { Uri.parse(it).host?.contains('.') == true }
+            .filter { isMagnet(it) || Uri.parse(it).host?.contains('.') == true }
             .distinct()
             .toList()
+
+    fun isMagnet(url: String): Boolean = url.startsWith("magnet:", ignoreCase = true)
+
+    /** A magnet entry in the list carries its file number after "#file=". Returns (magnet, file index). */
+    fun splitMagnet(url: String): Pair<String, Int> =
+        url.substringBefore("#file=") to (url.substringAfter("#file=", "0").toIntOrNull() ?: 0)
 
     fun isInstagram(url: String): Boolean =
         Uri.parse(url).host?.lowercase()?.let { it == "instagr.am" || it.endsWith("instagram.com") } == true

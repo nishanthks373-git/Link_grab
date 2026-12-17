@@ -169,7 +169,10 @@ object DownloadRepository {
 
     /** The (name without extension, extension) a request will be saved as. */
     fun planName(r: QueueRequest): Pair<String, String> {
-        val (base, ext) = if (LinkParser.useDirect(r.url, r.mode)) {
+        val (base, ext) = if (LinkParser.isMagnet(r.url)) {
+            val f = File(safeName(r.title ?: "download"))
+            f.nameWithoutExtension.ifBlank { "download" } to f.extension.ifBlank { "bin" }
+        } else if (LinkParser.useDirect(r.url, r.mode)) {
             val seg = safeName(android.net.Uri.parse(r.url).lastPathSegment ?: "download")
             val f = File(seg)
             f.nameWithoutExtension.ifBlank { "download" } to f.extension.ifBlank { "bin" }
@@ -289,7 +292,7 @@ object DownloadRepository {
                 if (current(id)?.status == Status.CANCELLED) throw e
                 val msg = e.message.orEmpty()
                 val permanent = Regex(
-                    "unavailable|private video|sign in|unsupported url|HTTP Error 40\\d|HTTP 40\\d|copyright|members-only",
+                    "unavailable|private video|sign in|unsupported url|HTTP Error 40\\d|HTTP 40\\d|copyright|members-only|no peers",
                     RegexOption.IGNORE_CASE,
                 ).containsMatchIn(msg)
                 attempt++
@@ -310,8 +313,11 @@ object DownloadRepository {
         var keepPartial = false
         try {
             val file = withRetry(id) {
-                if (LinkParser.useDirect(item.url, item.mode)) downloadDirect(item, tmp)
-                else downloadWithYtDlp(item, tmp)
+                when {
+                    LinkParser.isMagnet(item.url) -> downloadTorrent(item, tmp)
+                    LinkParser.useDirect(item.url, item.mode) -> downloadDirect(item, tmp)
+                    else -> downloadWithYtDlp(item, tmp)
+                }
             }
             if (item.isPrivate) {
                 savePrivately(item, file)
@@ -346,6 +352,34 @@ object DownloadRepository {
         } finally {
             if (!keepPartial) tmp.deleteRecursively()
             jobs.remove(id)
+        }
+    }
+
+    // ------------------------------------------------------------ magnet links
+
+    private suspend fun downloadTorrent(item: DownloadItem, dir: File): File {
+        val (magnet, index) = LinkParser.splitMagnet(item.url)
+        patchIfRunning(item.id) { it.copy(message = "Connecting to peers…") }
+        var lastTime = System.nanoTime()
+        var lastBytes = 0L
+        var smooth = 0.0
+        return TorrentManager.downloadFile(magnet, index, dir) { done, total ->
+            val now = System.nanoTime()
+            if (now - lastTime >= 1_000_000_000L) {
+                val instant = (done - lastBytes) * 1e9 / (now - lastTime)
+                smooth = if (smooth == 0.0) instant else smooth * 0.6 + instant * 0.4
+                val eta = if (smooth > 1) ((total - done) / smooth).toLong() else null
+                patchIfRunning(item.id) {
+                    it.copy(
+                        progress = if (total > 0) done.toFloat() / total else it.progress,
+                        speedBps = smooth.toLong(),
+                        etaSec = eta,
+                        message = null,
+                    )
+                }
+                lastTime = now
+                lastBytes = done
+            }
         }
     }
 
