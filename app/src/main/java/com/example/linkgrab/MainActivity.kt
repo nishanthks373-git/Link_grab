@@ -179,8 +179,8 @@ class MainActivity : FragmentActivity() {
         if (urls.isEmpty()) {
             Toast.makeText(this, "No links found in shared text", Toast.LENGTH_SHORT).show()
         } else {
-            val n = PreviewRepository.load(urls)
-            Toast.makeText(this, "Fetching info for $n link(s)", Toast.LENGTH_SHORT).show()
+            val r = PreviewRepository.load(urls)
+            Toast.makeText(this, r.message(), Toast.LENGTH_LONG).show()
         }
     }
 }
@@ -285,9 +285,9 @@ private fun MainScreen() {
             toast("No valid links found")
             return false
         }
-        val n = PreviewRepository.load(urls)
-        toast(if (n == urls.size) "Fetching info for $n link(s)" else "Fetching $n new link(s); the rest are already listed")
-        return true
+        val r = PreviewRepository.load(urls)
+        toast(r.message())
+        return r.added > 0
     }
 
     val pickTxt = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->

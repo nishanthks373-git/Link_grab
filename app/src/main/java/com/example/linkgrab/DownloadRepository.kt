@@ -330,7 +330,7 @@ object DownloadRepository {
                 val title = item.baseName.ifBlank { file.nameWithoutExtension }
                 val size = file.length()
                 val (_, uri) = saveToDownloads(file, "$title.${file.extension.ifBlank { item.ext }}")
-                DownloadedStore.add(uri, title, item.mode == Mode.AUDIO, fetchThumb(item), size)
+                DownloadedStore.add(uri, title, item.mode == Mode.AUDIO, fetchThumb(item), size, item.url)
                 _items.update { list -> list.filterNot { it.id == id } }
                 Handler(Looper.getMainLooper()).post {
                     Toast.makeText(app, "Download finished", Toast.LENGTH_SHORT).show()
@@ -543,7 +543,7 @@ object DownloadRepository {
     private fun savePrivately(item: DownloadItem, file: File): String {
         val thumbBytes = fetchThumb(item)
         val title = item.baseName.ifBlank { file.nameWithoutExtension }
-        PrivateStore.save(file, title, item.mode == Mode.AUDIO, thumbBytes)
+        PrivateStore.save(file, title, item.mode == Mode.AUDIO, thumbBytes, LinkParser.key(item.url))
         return title
     }
 

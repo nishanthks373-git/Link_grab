@@ -97,17 +97,52 @@ object PreviewRepository {
 
     // ------------------------------------------------------------------ actions
 
-    /** Starts fetching info for new links. Returns how many were new. */
-    fun load(urls: List<String>): Int {
-        val existing = _items.value.map { it.url }.toSet()
-        val fresh = urls.distinct().filter { u ->
-            u !in existing && !(LinkParser.isMagnet(u) && existing.any { it.startsWith("$u#file=") })
+    class LoadResult(val added: Int, val listed: Int, val downloading: Int, val downloaded: Int) {
+        val skipped get() = listed + downloading + downloaded
+
+        fun message(): String {
+            if (skipped == 0) return "Fetching info for $added link(s)"
+            if (added == 0 && skipped == 1) return when {
+                listed == 1 -> "This link is already in the list"
+                downloading == 1 -> "This link is already in Downloads"
+                else -> "This link was already downloaded"
+            }
+            val parts = buildList {
+                if (listed > 0) add("$listed already in the list")
+                if (downloading > 0) add("$downloading already in Downloads")
+                if (downloaded > 0) add("$downloaded already downloaded")
+            }.joinToString(", ")
+            return if (added == 0) "Nothing new: $parts" else "Fetching $added new link(s). Skipped $parts"
         }
-        if (fresh.isEmpty()) return 0
-        val newItems = fresh.map { PreviewItem(id = nextId.getAndIncrement(), url = it) }
-        _items.update { it + newItems }
-        newItems.forEach { fetch(it.id) }
-        return newItems.size
+    }
+
+    /** Starts fetching info for links that aren't already listed, downloading or downloaded. */
+    fun load(urls: List<String>): LoadResult {
+        // For a magnet link, any of its files counts as the link itself.
+        fun base(k: String) = if (k.startsWith("magnet:")) k.substringBefore('#') else k
+        val listedKeys = _items.value.flatMap { val k = LinkParser.key(it.url); listOf(k, base(k)) }.toSet()
+        val queuedKeys = DownloadRepository.items.value.flatMap { val k = LinkParser.key(it.url); listOf(k, base(k)) }.toSet()
+        val seen = HashSet<String>()
+        var listed = 0
+        var downloading = 0
+        var downloaded = 0
+        val fresh = ArrayList<String>()
+        for (u in urls) {
+            val k = LinkParser.key(u)
+            if (!seen.add(k)) continue
+            when {
+                k in listedKeys -> listed++
+                k in queuedKeys -> downloading++
+                DownloadedStore.hasSource(k) || PrivateStore.hasSource(k) -> downloaded++
+                else -> fresh += u
+            }
+        }
+        if (fresh.isNotEmpty()) {
+            val newItems = fresh.map { PreviewItem(id = nextId.getAndIncrement(), url = it) }
+            _items.update { it + newItems }
+            newItems.forEach { fetch(it.id) }
+        }
+        return LoadResult(fresh.size, listed, downloading, downloaded)
     }
 
     fun retry(id: Long) {

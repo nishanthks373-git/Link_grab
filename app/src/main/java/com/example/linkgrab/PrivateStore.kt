@@ -24,6 +24,7 @@ object PrivateStore {
         val sizeBytes: Long,
         val savedAt: Long,
         val folderId: String? = null,
+        val sourceKey: String? = null,
     )
 
     private lateinit var dir: File
@@ -55,7 +56,7 @@ object PrivateStore {
     fun thumb(entry: Entry): File? = entry.thumbFileName?.let { File(dir, it) }?.takeIf { it.exists() }
 
     /** Copies [src] into private storage and records it. The caller deletes [src] afterwards. */
-    fun save(src: File, title: String, audio: Boolean, thumbBytes: ByteArray?): Entry =
+    fun save(src: File, title: String, audio: Boolean, thumbBytes: ByteArray?, sourceKey: String? = null): Entry =
         synchronized(lock) {
             val id = UUID.randomUUID().toString()
             val fileName = "$id.${src.extension.ifBlank { "bin" }}"
@@ -68,7 +69,7 @@ object PrivateStore {
                 runCatching { File(dir, thumbName).writeBytes(thumbBytes) }.onFailure { thumbName = null }
             }
 
-            val entry = Entry(id, fileName, title, audio, thumbName, dest.length(), System.currentTimeMillis())
+            val entry = Entry(id, fileName, title, audio, thumbName, dest.length(), System.currentTimeMillis(), sourceKey = sourceKey)
             _entries.update { it + entry }
             persist(_entries.value)
             entry
@@ -168,6 +169,8 @@ object PrivateStore {
         return ok to targets.size
     }
 
+    fun hasSource(key: String): Boolean = _entries.value.any { it.sourceKey == key }
+
     fun rename(id: String, newTitle: String) {
         val title = DownloadRepository.safeName(newTitle)
         synchronized(lock) {
@@ -203,6 +206,7 @@ object PrivateStore {
                     .put("sizeBytes", it.sizeBytes)
                     .put("savedAt", it.savedAt)
                     .put("folderId", it.folderId ?: JSONObject.NULL)
+                    .put("sourceKey", it.sourceKey ?: JSONObject.NULL)
             )
         }
         val tmp = File(dir, "index.json.tmp")
@@ -225,6 +229,7 @@ object PrivateStore {
                     sizeBytes = o.optLong("sizeBytes"),
                     savedAt = o.optLong("savedAt"),
                     folderId = if (o.isNull("folderId")) null else o.getString("folderId"),
+                    sourceKey = if (o.isNull("sourceKey")) null else o.getString("sourceKey"),
                 )
             }
         }.getOrDefault(emptyList())

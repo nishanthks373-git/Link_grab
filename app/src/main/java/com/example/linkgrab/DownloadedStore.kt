@@ -24,6 +24,7 @@ object DownloadedStore {
         val sizeBytes: Long,
         val savedAt: Long,
         val folderId: String? = null,
+        val sourceKey: String? = null,
     )
 
     private lateinit var app: Context
@@ -46,7 +47,7 @@ object DownloadedStore {
 
     fun thumb(entry: Entry): File? = entry.thumbFileName?.let { File(dir, it) }?.takeIf { it.exists() }
 
-    fun add(uri: Uri, title: String, audio: Boolean, thumbBytes: ByteArray?, sizeBytes: Long) {
+    fun add(uri: Uri, title: String, audio: Boolean, thumbBytes: ByteArray?, sizeBytes: Long, sourceUrl: String? = null) {
         synchronized(lock) {
             val id = UUID.randomUUID().toString()
             var thumbName: String? = null
@@ -54,7 +55,7 @@ object DownloadedStore {
                 thumbName = "$id.thumb"
                 runCatching { File(dir, thumbName).writeBytes(thumbBytes) }.onFailure { thumbName = null }
             }
-            _entries.update { it + Entry(id, uri.toString(), title, audio, thumbName, sizeBytes, System.currentTimeMillis()) }
+            _entries.update { it + Entry(id, uri.toString(), title, audio, thumbName, sizeBytes, System.currentTimeMillis(), sourceKey = sourceUrl?.let { LinkParser.key(it) }) }
             persist(_entries.value)
         }
     }
@@ -85,7 +86,7 @@ object DownloadedStore {
         return try {
             app.contentResolver.openInputStream(uri)?.use { i -> tmp.outputStream().use { i.copyTo(it) } }
                 ?: return false
-            PrivateStore.save(tmp, entry.title, entry.audio, thumb(entry)?.readBytes())
+            PrivateStore.save(tmp, entry.title, entry.audio, thumb(entry)?.readBytes(), entry.sourceKey)
             delete(entry.id)
             true
         } catch (e: Throwable) {
@@ -168,6 +169,8 @@ object DownloadedStore {
         folderStore.remove(folders)
     }
 
+    fun hasSource(key: String): Boolean = _entries.value.any { it.sourceKey == key }
+
     /** Drops entries whose file no longer exists (deleted with a file manager, for example). */
     fun verify() {
         synchronized(lock) {
@@ -197,6 +200,7 @@ object DownloadedStore {
                     .put("sizeBytes", it.sizeBytes)
                     .put("savedAt", it.savedAt)
                     .put("folderId", it.folderId ?: JSONObject.NULL)
+                    .put("sourceKey", it.sourceKey ?: JSONObject.NULL)
             )
         }
         val tmp = File(dir, "index.json.tmp")
@@ -219,6 +223,7 @@ object DownloadedStore {
                     sizeBytes = o.optLong("sizeBytes"),
                     savedAt = o.optLong("savedAt"),
                     folderId = if (o.isNull("folderId")) null else o.getString("folderId"),
+                    sourceKey = if (o.isNull("sourceKey")) null else o.getString("sourceKey"),
                 )
             }
         }.getOrDefault(emptyList())
