@@ -871,10 +871,20 @@ private fun PreviewHeader(count: Int) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PreviewCard(item: PreviewItem, modifier: Modifier = Modifier, onDownload: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    var menu by remember { mutableStateOf(false) }
+    // A file from a magnet link copies the magnet link itself.
+    fun pasted(url: String) = if (LinkParser.isMagnet(url)) url.substringBefore("#file=") else url
+    fun copy(text: String, what: String) {
+        clipboard.setText(androidx.compose.ui.text.AnnotatedString(text))
+        android.widget.Toast.makeText(context, what, android.widget.Toast.LENGTH_SHORT).show()
+    }
     val ready = item.state == PreviewState.READY
     val checked = item.checked && ready
     val bg by animateColorAsState(
@@ -893,12 +903,53 @@ private fun PreviewCard(item: PreviewItem, modifier: Modifier = Modifier, onDown
             if (checked) cs.primary else cs.outline.copy(alpha = 0.25f),
         ),
     ) {
+        Box {
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DropdownMenuItem(
+                text = { Text("Copy link") },
+                onClick = {
+                    menu = false
+                    copy(pasted(item.url), "Link copied")
+                },
+            )
+            val others = PreviewRepository.items.value
+                .filter { it.checked && it.state == PreviewState.READY }
+                .map { pasted(it.url) }
+                .distinct()
+            if (others.size > 1) {
+                DropdownMenuItem(
+                    text = { Text("Copy ${others.size} selected links") },
+                    onClick = {
+                        menu = false
+                        copy(others.joinToString("\n"), "${others.size} links copied")
+                    },
+                )
+            }
+            val all = PreviewRepository.items.value.map { pasted(it.url) }.distinct()
+            if (all.size > 1 && all.size != others.size) {
+                DropdownMenuItem(
+                    text = { Text("Copy all ${all.size} links") },
+                    onClick = {
+                        menu = false
+                        copy(all.joinToString("\n"), "${all.size} links copied")
+                    },
+                )
+            }
+        }
         Row(
             modifier = Modifier
-                .clickable(enabled = ready) {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    PreviewRepository.toggle(item.id)
-                }
+                .combinedClickable(
+                    onClick = {
+                        if (ready) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            PreviewRepository.toggle(item.id)
+                        }
+                    },
+                    onLongClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        menu = true
+                    },
+                )
                 .padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.Top,
@@ -951,6 +1002,7 @@ private fun PreviewCard(item: PreviewItem, modifier: Modifier = Modifier, onDown
                 }
                 if (ready) DownloadIconButton(onClick = onDownload)
             }
+        }
         }
     }
 }
